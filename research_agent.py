@@ -1,4 +1,5 @@
 import os
+import time
 import feedparser
 from google import genai
 import requests
@@ -14,6 +15,8 @@ FEEDS = {
         "https://www.livemint.com/rss/markets",                                 # LiveMint Markets
     ],
     "Global News & US Politics": [
+        "https://fs.fsummary.com/rss/apnews/topnews",                          # AP News
+        "https://www.reutersagency.com/feed/?best-topics=top-news",             # Reuters
         "http://feeds.bbci.co.uk/news/world/rss.xml",                          # BBC World News
         "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",               # NYT World
     ],
@@ -62,18 +65,28 @@ def generate_briefing(news_text):
     - Keep each bullet point dense, concise, and insightful.
     """
     
-    models_to_try = ["gemini-2.5-flash", "gemini-3.8-flash"]
+    # Active supported Gemini models
+    models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash"]
+    
     for model_name in models_to_try:
-        try:
-            print(f"   Trying model: {model_name}...")
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-            )
-            print(f"   Successfully summarized using {model_name}!")
-            return response.text
-        except Exception as e:
-            print(f"   Model {model_name} failed: {e}")
+        print(f"   Trying model: {model_name}...")
+        # Try up to 3 retries per model for temporary 503 capacity spikes
+        for attempt in range(1, 4):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                )
+                print(f"   Successfully summarized using {model_name}!")
+                return response.text
+            except Exception as e:
+                err_str = str(e)
+                if "503" in err_str or "UNAVAILABLE" in err_str:
+                    print(f"   [Attempt {attempt}/3 on {model_name} busy, waiting 5s...]")
+                    time.sleep(5)
+                else:
+                    print(f"   Model {model_name} failed: {e}")
+                    break  # Move to next fallback model if it's not a temporary 503
             
     raise Exception("All Gemini models failed to generate content.")
 
@@ -84,7 +97,6 @@ def send_telegram(message):
     
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     
-    # Telegram messages have a 4096 character limit; truncate safely if needed
     if len(message) > 4000:
         message = message[:3900] + "\n\n*(Briefing truncated due to length limits)*"
         
@@ -92,7 +104,7 @@ def send_telegram(message):
         "chat_id": chat_id,
         "text": message,
         "parse_mode": "Markdown",
-        "disable_web_page_preview": True  # Clean view without filling screen with link previews
+        "disable_web_page_preview": True
     }
     
     response = requests.post(url, json=payload)
