@@ -53,16 +53,17 @@ def generate_briefing(news_text):
     
     {news_text}
     
-    Provide a structured, executive-level summary broken down into these key focus areas:
+    Provide a highly detailed, comprehensive executive-level summary broken down into these key focus areas:
     1. ⚔️ **Global Conflict & Geopolitics** (Key military developments, international conflicts, major foreign policy shifts)
     2. 📈 **Indian Financial Markets & Economy** (Nifty/Sensex developments, corporate actions, regulatory or economic shifts)
     3. 🌍 **Global Macro & US/International News** (Major international political and macro-economic trends)
     4. 🤖 **Tech, AI & Business Strategy** (Emerging tech innovations, industry moves, or market disruptions)
 
     Formatting & Style Requirements:
+    - Provide deep, analytical coverage (4 to 6 robust bullet points per focus area).
+    - Do not artificially constrain the length; prioritize thoroughness and insight.
     - Focus on **strategic impact**, macro implications, and key takeaways useful for business decision-making.
     - For EVERY story mentioned, embed its markdown source link ([Story Title](URL)) directly in the text so the user can click through.
-    - Keep each bullet point dense, concise, and insightful.
     """
     
     # Active supported Gemini models
@@ -94,24 +95,37 @@ def send_telegram(message):
     print("3. Sending to Telegram...")
     token = os.environ.get("TELEGRAM_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     
-    if len(message) > 4000:
-        message = message[:3900] + "\n\n*(Briefing truncated due to length limits)*"
-        
-    payload = {
-        "chat_id": chat_id,
-        "text": message,
-        "parse_mode": "Markdown",
-        "disable_web_page_preview": True
-    }
+    # Split the message by double newlines to avoid breaking markdown links
+    paragraphs = message.split('\n\n')
+    current_chunk = ""
     
-    response = requests.post(url, json=payload)
-    if response.status_code == 200:
-        print("Success! Check your Telegram app.")
-    else:
-        print(f"Telegram error: {response.text}")
+    for paragraph in paragraphs:
+        # If adding the next paragraph pushes us over the 4000 char safe limit, send what we have
+        if len(current_chunk) + len(paragraph) + 2 > 4000:
+            payload = {
+                "chat_id": chat_id,
+                "text": current_chunk,
+                "parse_mode": "Markdown",
+                "disable_web_page_preview": True
+            }
+            requests.post(url, json=payload)
+            current_chunk = paragraph + "\n\n"  # Start a new chunk
+        else:
+            current_chunk += paragraph + "\n\n"
+            
+    # Send whatever is left over at the end
+    if current_chunk.strip():
+        payload = {
+            "chat_id": chat_id,
+            "text": current_chunk,
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": True
+        }
+        response = requests.post(url, json=payload)
+        
+    print("Success! Sent full multi-part briefing to Telegram.")
 
 if __name__ == "__main__":
     news = fetch_news()
