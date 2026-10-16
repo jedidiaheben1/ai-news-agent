@@ -1,69 +1,107 @@
+import os
 import feedparser
 from google import genai
 import requests
-import time
-import os
 
-# --- YOUR KEYS (Paste inside quotes for local testing) ---
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "AQ.Ab8RN6LH9UDInODgpFtXK5A59dQvr7R-Bzysyu8qwqUJkYzRbg")
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "8889143043:AAEAM4ZJ9q2auTpl-oC9S87Z6QQlhUcLJgw")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "8975212426")
-# ---------------------------------------------------------
-
-print("1. Fetching news...")
-feed_url = 'https://www.reddit.com/r/artificial/top/.rss?t=day'
-feed = feedparser.parse(feed_url)
-
-raw_news = "Here are today's top AI headlines:\n\n"
-for entry in feed.entries[:5]:
-    raw_news += f"Title: {entry.title}\nSummary: {entry.summary}\n\n"
-
-print("2. AI analyzing trends...")
-client = genai.Client(api_key=GEMINI_API_KEY)
-
-prompt = f"""
-You are an executive research assistant. Identify the 3 most important 
-overarching trends from these raw news items and write a concise briefing. 
-Use plain text with bullet points (•) and plain newlines. Do NOT use HTML or Markdown tags.
-
-Raw News:
-{raw_news}
-"""
-
-models_to_try = ['gemini-3.8-flash', 'gemini-3.5-flash']
-ai_briefing = ""
-
-for model_name in models_to_try:
-    if ai_briefing:
-        break
-    print(f"   Trying model: {model_name}...")
-    for attempt in range(1, 4):
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt
-            )
-            ai_briefing = response.text
-            print(f"   Successfully summarized using {model_name}!")
-            break
-        except Exception as e:
-            print(f"   [Attempt {attempt}/3 on {model_name} busy, waiting 5s...]")
-            time.sleep(5)
-
-if not ai_briefing:
-    print("Google's servers are still congested. Give it a minute and run again!")
-    exit()
-
-print("3. Sending to Telegram...")
-telegram_url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-payload = {
-    "chat_id": TELEGRAM_CHAT_ID,
-    "text": f"DAILY EXECUTIVE BRIEFING\n\n{ai_briefing}"
+# Categorized RSS Feeds tailored for an MBA student
+FEEDS = {
+    "Geopolitics & Conflict": [
+        "https://www.aljazeera.com/xml/rss/all.xml",
+        "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
+    ],
+    "Indian Economy & Markets": [
+        "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",  # ET Markets
+        "https://www.livemint.com/rss/markets",                                 # LiveMint Markets
+    ],
+    "Global News & US Politics": [
+        "http://feeds.bbci.co.uk/news/world/rss.xml",                          # BBC World News
+        "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",               # NYT World
+    ],
+    "Business, Tech & Strategy": [
+        "https://news.ycombinator.com/rss",                                    # Hacker News
+        "https://techcrunch.com/category/artificial-intelligence/feed/",        # TechCrunch AI
+    ]
 }
 
-response = requests.post(telegram_url, json=payload)
+def fetch_news():
+    print("1. Fetching news across global, financial, and geopolitical sources...")
+    articles = []
+    
+    for category, urls in FEEDS.items():
+        for url in urls:
+            try:
+                feed = feedparser.parse(url)
+                for entry in feed.entries[:4]:  # Top 4 stories per source
+                    title = getattr(entry, 'title', 'No Title').strip()
+                    link = getattr(entry, 'link', '#').strip()
+                    articles.append(f"[{category}] - [{title}]({link})")
+            except Exception as e:
+                print(f"Error fetching {url}: {e}")
+                
+    return "\n".join(articles)
 
-if response.status_code == 200:
-    print("Success! Check your Telegram app.")
-else:
-    print(f"Failed to send to Telegram. Error: {response.text}")
+def generate_briefing(news_text):
+    print("2. AI analyzing cross-domain trends and preparing executive briefing...")
+    client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+    
+    prompt = f"""
+    You are an executive intelligence analyst briefing an ambitious MBA student. 
+    Review the following curated headlines across Geopolitics, Indian Markets, International News, and Tech Strategy:
+    
+    {news_text}
+    
+    Provide a structured, executive-level summary broken down into these key focus areas:
+    1. ⚔️ **Global Conflict & Geopolitics** (Key military developments, international conflicts, major foreign policy shifts)
+    2. 📈 **Indian Financial Markets & Economy** (Nifty/Sensex developments, corporate actions, regulatory or economic shifts)
+    3. 🌍 **Global Macro & US/International News** (Major international political and macro-economic trends)
+    4. 🤖 **Tech, AI & Business Strategy** (Emerging tech innovations, industry moves, or market disruptions)
+
+    Formatting & Style Requirements:
+    - Focus on **strategic impact**, macro implications, and key takeaways useful for business decision-making.
+    - For EVERY story mentioned, embed its markdown source link ([Story Title](URL)) directly in the text so the user can click through.
+    - Keep each bullet point dense, concise, and insightful.
+    """
+    
+    models_to_try = ["gemini-2.5-flash", "gemini-3.8-flash"]
+    for model_name in models_to_try:
+        try:
+            print(f"   Trying model: {model_name}...")
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+            )
+            print(f"   Successfully summarized using {model_name}!")
+            return response.text
+        except Exception as e:
+            print(f"   Model {model_name} failed: {e}")
+            
+    raise Exception("All Gemini models failed to generate content.")
+
+def send_telegram(message):
+    print("3. Sending to Telegram...")
+    token = os.environ.get("TELEGRAM_TOKEN")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+    
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    
+    # Telegram messages have a 4096 character limit; truncate safely if needed
+    if len(message) > 4000:
+        message = message[:3900] + "\n\n*(Briefing truncated due to length limits)*"
+        
+    payload = {
+        "chat_id": chat_id,
+        "text": message,
+        "parse_mode": "Markdown",
+        "disable_web_page_preview": True  # Clean view without filling screen with link previews
+    }
+    
+    response = requests.post(url, json=payload)
+    if response.status_code == 200:
+        print("Success! Check your Telegram app.")
+    else:
+        print(f"Telegram error: {response.text}")
+
+if __name__ == "__main__":
+    news = fetch_news()
+    briefing = generate_briefing(news)
+    send_telegram(briefing)
