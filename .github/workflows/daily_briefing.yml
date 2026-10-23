@@ -29,3 +29,10 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python research_agent.py
+        - name: Commit seen URLs
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add seen_urls.txt
+          git commit -m "Update seen URLs" || echo "No changes to commit"
+          git push
