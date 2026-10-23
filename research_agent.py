@@ -81,13 +81,14 @@ def generate_briefing(news_text):
                 print(f"   Successfully summarized using {model_name}!")
                 return response.text
             except Exception as e:
-                err_str = str(e)
-                if "503" in err_str or "UNAVAILABLE" in err_str:
-                    print(f"   [Attempt {attempt}/3 on {model_name} busy, waiting 5s...]")
-                    time.sleep(5)
+                err_str = str(e).lower()
+                if "503" in err_str or "unavailable" in err_str or "429" in err_str or "busy" in err_str:
+                    wait_time = 5 * (2 ** (attempt - 1)) # Waits 5s, 10s, 20s
+                    print(f"   [Attempt {attempt}/3 on {model_name} busy, waiting {wait_time}s...]")
+                    time.sleep(wait_time)
                 else:
                     print(f"   Model {model_name} failed: {e}")
-                    break  # Move to next fallback model if it's not a temporary 503
+                    break  # Move to next fallback model if it's not a temporary error
             
     raise Exception("All Gemini models failed to generate content.")
 
@@ -123,11 +124,17 @@ def send_telegram(message):
             "parse_mode": "Markdown",
             "disable_web_page_preview": True
         }
-        response = requests.post(url, json=payload)
+        requests.post(url, json=payload)
         
     print("Success! Sent full multi-part briefing to Telegram.")
 
 if __name__ == "__main__":
     news = fetch_news()
-    briefing = generate_briefing(news)
-    send_telegram(briefing)
+    try:
+        briefing = generate_briefing(news)
+        send_telegram(briefing)
+    except Exception as e:
+        print(f"AI Generation failed: {e}")
+        # Send raw headlines if the API fails entirely
+        fallback_message = f"⚠️ *AI Summary unavailable today due to API load.* \n\n*Raw Top Links:*\n\n{news[:3500]}"
+        send_telegram(fallback_message)
