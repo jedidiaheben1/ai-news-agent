@@ -4,44 +4,69 @@ import feedparser
 from google import genai
 import requests
 
-# Categorized RSS Feeds tailored for an MBA student
 FEEDS = {
     "Geopolitics & Conflict": [
         "https://www.aljazeera.com/xml/rss/all.xml",
         "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
     ],
     "Indian Economy & Markets": [
-        "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",  # ET Markets
-        "https://www.livemint.com/rss/markets",                                 # LiveMint Markets
+        "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",
+        "https://www.livemint.com/rss/markets",
     ],
     "Global News & US Politics": [
-        "https://fs.fsummary.com/rss/apnews/topnews",                          # AP News
-        "https://www.reutersagency.com/feed/?best-topics=top-news",             # Reuters
-        "http://feeds.bbci.co.uk/news/world/rss.xml",                          # BBC World News
-        "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",               # NYT World
+        "https://fs.fsummary.com/rss/apnews/topnews",
+        "https://www.reutersagency.com/feed/?best-topics=top-news",
+        "http://feeds.bbci.co.uk/news/world/rss.xml",
+        "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
     ],
     "Business, Tech & Strategy": [
-        "https://news.ycombinator.com/rss",                                    # Hacker News
-        "https://techcrunch.com/category/artificial-intelligence/feed/",        # TechCrunch AI
+        "https://news.ycombinator.com/rss",
+        "https://techcrunch.com/category/artificial-intelligence/feed/",
     ]
 }
 
-def fetch_news():
+SEEN_FILE = "seen_urls.txt"
+
+def load_seen_urls():
+    if os.path.exists(SEEN_FILE):
+        with open(SEEN_FILE, "r") as f:
+            return set(f.read().splitlines())
+    return set()
+
+def save_seen_urls(seen_urls):
+    # Save up to 200 URLs so the file never gets too large
+    with open(SEEN_FILE, "w") as f:
+        f.write("\n".join(list(seen_urls)[-200:]))
+
+def fetch_news(seen_urls):
     print("1. Fetching news across global, financial, and geopolitical sources...")
     articles = []
+    failed_feeds = []
     
     for category, urls in FEEDS.items():
         for url in urls:
             try:
                 feed = feedparser.parse(url)
-                for entry in feed.entries[:4]:  # Top 4 stories per source
+                # Check if feed failed to load or is empty
+                if not feed.entries:
+                    failed_feeds.append(url)
+                    continue
+                    
+                for entry in feed.entries[:4]:
                     title = getattr(entry, 'title', 'No Title').strip()
                     link = getattr(entry, 'link', '#').strip()
+                    
+                    # Deduplication check
+                    if link in seen_urls:
+                        continue
+                        
+                    seen_urls.add(link)
                     articles.append(f"[{category}] - [{title}]({link})")
             except Exception as e:
                 print(f"Error fetching {url}: {e}")
+                failed_feeds.append(url)
                 
-    return "\n".join(articles)
+    return "\n".join(articles), failed_feeds
 
 def generate_briefing(news_text):
     print("2. AI analyzing cross-domain trends and preparing executive briefing...")
@@ -54,10 +79,10 @@ def generate_briefing(news_text):
     {news_text}
     
     Provide a highly detailed, comprehensive executive-level summary broken down into these key focus areas:
-    1. ⚔️ **Global Conflict & Geopolitics** (Key military developments, international conflicts, major foreign policy shifts)
-    2. 📈 **Indian Financial Markets & Economy** (Nifty/Sensex developments, corporate actions, regulatory or economic shifts)
-    3. 🌍 **Global Macro & US/International News** (Major international political and macro-economic trends)
-    4. 🤖 **Tech, AI & Business Strategy** (Emerging tech innovations, industry moves, or market disruptions)
+    1. ⚔️ **Global Conflict & Geopolitics**
+    2. 📈 **Indian Financial Markets & Economy**
+    3. 🌍 **Global Macro & US/International News**
+    4. 🤖 **Tech, AI & Business Strategy**
 
     Formatting & Style Requirements:
     - Provide deep, analytical coverage (4 to 6 robust bullet points per focus area).
@@ -66,12 +91,10 @@ def generate_briefing(news_text):
     - For EVERY story mentioned, embed its markdown source link ([Story Title](URL)) directly in the text so the user can click through.
     """
     
-    # Active supported Gemini models
     models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash"]
     
     for model_name in models_to_try:
         print(f"   Trying model: {model_name}...")
-        # Try up to 3 retries per model for temporary 503 capacity spikes
         for attempt in range(1, 4):
             try:
                 response = client.models.generate_content(
@@ -83,12 +106,12 @@ def generate_briefing(news_text):
             except Exception as e:
                 err_str = str(e).lower()
                 if "503" in err_str or "unavailable" in err_str or "429" in err_str or "busy" in err_str:
-                    wait_time = 5 * (2 ** (attempt - 1)) # Waits 5s, 10s, 20s
+                    wait_time = 5 * (2 ** (attempt - 1))
                     print(f"   [Attempt {attempt}/3 on {model_name} busy, waiting {wait_time}s...]")
                     time.sleep(wait_time)
                 else:
                     print(f"   Model {model_name} failed: {e}")
-                    break  # Move to next fallback model if it's not a temporary error
+                    break
             
     raise Exception("All Gemini models failed to generate content.")
 
@@ -98,12 +121,10 @@ def send_telegram(message):
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     
-    # Split the message by double newlines to avoid breaking markdown links
     paragraphs = message.split('\n\n')
     current_chunk = ""
     
     for paragraph in paragraphs:
-        # If adding the next paragraph pushes us over the 4000 char safe limit, send what we have
         if len(current_chunk) + len(paragraph) + 2 > 4000:
             payload = {
                 "chat_id": chat_id,
@@ -112,11 +133,10 @@ def send_telegram(message):
                 "disable_web_page_preview": True
             }
             requests.post(url, json=payload)
-            current_chunk = paragraph + "\n\n"  # Start a new chunk
+            current_chunk = paragraph + "\n\n"
         else:
             current_chunk += paragraph + "\n\n"
             
-    # Send whatever is left over at the end
     if current_chunk.strip():
         payload = {
             "chat_id": chat_id,
@@ -129,12 +149,39 @@ def send_telegram(message):
     print("Success! Sent full multi-part briefing to Telegram.")
 
 if __name__ == "__main__":
-    news = fetch_news()
+    seen_urls = load_seen_urls()
+    news_text, failed_feeds = fetch_news(seen_urls)
+    
+    if not news_text.strip():
+        print("No new articles to send today.")
+        exit(0)
+        
     try:
-        briefing = generate_briefing(news)
+        briefing = generate_briefing(news_text)
+        
+        # Dead Feed Alert
+        if failed_feeds:
+            warning = "\n\n⚠️ *Warning: The following feeds failed to load today:*\n" + "\n".join([f"- {f}" for f in failed_feeds])
+            briefing += warning
+            
         send_telegram(briefing)
+        save_seen_urls(seen_urls)
+        
     except Exception as e:
         print(f"AI Generation failed: {e}")
-        # Send raw headlines if the API fails entirely
-        fallback_message = f"⚠️ *AI Summary unavailable today due to API load.* \n\n*Raw Top Links:*\n\n{news[:3500]}"
+        
+        # Cleaner line-by-line fallback formatting
+        fallback_lines = []
+        current_len = 0
+        for line in news_text.split('\n'):
+            if current_len + len(line) > 3500:
+                break
+            fallback_lines.append(line)
+            current_len += len(line) + 1
+            
+        fallback_message = "⚠️ *AI Summary unavailable today due to API load.* \n\n*Raw Top Links:*\n\n" + "\n".join(fallback_lines)
+        
+        if failed_feeds:
+            fallback_message += "\n\n⚠️ *Additionally, these feeds failed to load:*\n" + "\n".join([f"- {f}" for f in failed_feeds])
+            
         send_telegram(fallback_message)
